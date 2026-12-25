@@ -1,0 +1,94 @@
+
+use anchor_lang::prelude::*;
+
+declare_id!("11111111111111111111111111111111");
+
+#[program]
+pub mod stocklend {
+    use super::*;
+
+    pub fn deposit_stock(
+        ctx: Context<DepositStock>,
+        amount: u64,
+    ) -> Result<()> {
+        let position = &mut ctx.accounts.position;
+        position.owner = ctx.accounts.user.key();
+        position.collateral = amount;
+        position.borrowed = 0;
+        Ok(())
+    }
+
+    pub fn borrow_usdc(
+        ctx: Context<BorrowUSDC>,
+        amount: u64,
+    ) -> Result<()> {
+        let position = &mut ctx.accounts.position;
+
+        // Example: 50% LTV
+        let max_borrow = position.collateral / 2;
+
+        require!(
+            position.borrowed + amount <= max_borrow,
+            StockError::ExceedsLTV
+        );
+
+        position.borrowed += amount;
+
+        // Production: transfer USDC from lending pool
+        Ok(())
+    }
+
+    pub fn repay(
+        ctx: Context<Repay>,
+        amount: u64,
+    ) -> Result<()> {
+        let position = &mut ctx.accounts.position;
+
+        require!(
+            amount <= position.borrowed,
+            StockError::InvalidAmount
+        );
+
+        position.borrowed -= amount;
+        Ok(())
+    }
+}
+
+#[account]
+pub struct Position {
+    pub owner: Pubkey,
+    pub collateral: u64,
+    pub borrowed: u64,
+}
+
+#[derive(Accounts)]
+pub struct DepositStock<'info> {
+    #[account(init_if_needed, payer = user,
+        space = 8 + 32 + 8 + 8)]
+    pub position: Account<'info, Position>,
+    #[account(mut)]
+    pub user: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct BorrowUSDC<'info> {
+    #[account(mut, has_one = owner)]
+    pub position: Account<'info, Position>,
+    pub owner: Signer<'info>,
+}
+
+#[derive(Accounts)]
+pub struct Repay<'info> {
+    #[account(mut, has_one = owner)]
+    pub position: Account<'info, Position>,
+    pub owner: Signer<'info>,
+}
+
+#[error_code]
+pub enum StockError {
+    #[msg("Borrow exceeds maximum LTV")]
+    ExceedsLTV,
+    #[msg("Invalid repayment amount")]
+    InvalidAmount,
+}
